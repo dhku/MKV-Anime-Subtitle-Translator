@@ -14,22 +14,26 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,2,20,20,30,1
-Style: TopLeft,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,7,20,20,30,1
-Style: TopCenter,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,8,20,20,30,1
-Style: TopRight,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,9,20,20,30,1
-Style: CenterLeft,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,4,20,20,30,1
-Style: CenterCenter,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,5,20,20,30,1
-Style: CenterRight,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,6,20,20,30,1
-Style: BottomLeft,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,1,20,20,30,1
-Style: BottomCenter,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,2,20,20,30,1
-Style: BottomRight,맑은 고딕,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,3,20,20,30,1
+Style: Default,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,2,20,20,30,1
+Style: TopLeft,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,7,20,20,30,1
+Style: TopCenter,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,8,20,20,30,1
+Style: TopRight,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,9,20,20,30,1
+Style: CenterLeft,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,4,20,20,30,1
+Style: CenterCenter,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,5,20,20,30,1
+Style: CenterRight,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,6,20,20,30,1
+Style: BottomLeft,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,1,20,20,30,1
+Style: BottomCenter,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,2,20,20,30,1
+Style: BottomRight,맑은 고딕,26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,0,3,20,20,30,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 MAX_LINE = 20
+# AI 가 번역문에 넣은 줄바꿈(\n) 위치를 렌더링 전까지 들고 다니는 표시입니다.
+BREAK = ""
+# AI 가 고른 줄바꿈 위치에 주는 가산점입니다. 두 줄 길이 차이가 이보다 크게 벌어지면 코드가 고른 위치를 씁니다.
+_MODEL_BREAK_BONUS = 8
 
 KIND_DIALOGUE = "대사"
 KIND_INNER = "속마음"
@@ -501,13 +505,18 @@ def build_events(raws, keep_lyrics=False, lang="ja"):
     return events, builder.removed
 
 
-def polish(text):
+def polish(text, keep_break=False):
+    """번역문을 자막 출력 규칙에 맞게 다듬습니다.
+
+    keep_break 가 참이면 AI 가 넣은 줄바꿈 위치를 BREAK 로 남겨 _wrap 이 후보로 쓰게 합니다.
+    """
     value = "" if text is None else str(text)
-    value = value.replace("⸩", "")
+    value = value.replace(BREAK, " ").replace("⸩", "")
     value = re.sub(r"\{[^{}]*\}", "", value)
     value = re.sub(r"</?[A-Za-z][^<>]*>", "", value)
-    for token in ("\\N", "\\n", "\\h", "\r", "\n"):
-        value = value.replace(token, " ")
+    for token in ("\r\n", "\\N", "\\n", "\r"):
+        value = value.replace(token, "\n")
+    value = value.replace("\\h", " ").replace("\n", BREAK if keep_break else " ")
     for char in _MARKS + "《》≪≫＜＞":
         value = value.replace(char, "")
     pairs = (
@@ -523,6 +532,11 @@ def polish(text):
     value = re.sub(r"\.{4,}", "...", value)
     value = re.sub(r"\s+", " ", value).strip()
     value = re.sub(r"\s+([,!?]|\.(?!\.))", r"\1", value)
+    if BREAK in value:
+        value = re.sub(r"\s*" + BREAK + r"[\s" + BREAK + r"]*", BREAK, value)
+        # 문장부호 바로 앞의 줄바꿈은 문장부호 뒤로 옮깁니다.
+        value = re.sub(BREAK + r"([,!?]+|\.{1,3})\s*", r"\1" + BREAK, value)
+        value = value.strip(BREAK + " ")
     if not value:
         return ""
     # 말줄임(...)은 두고, 대사 끝의 마침표 하나만 뺍니다. 따옴표 앞에 붙은 경우도 같습니다.
@@ -532,6 +546,111 @@ def polish(text):
     return value
 
 
+# ---------------------------------------------------------------- 줄바꿈
+# 두 줄로 나눌 때 한 덩어리로 읽혀야 하는 말 사이(꾸미는 말+꾸밈받는 말, 관형형+의존명사,
+# 수+단위, 본용언+보조용언)에서는 끊지 않도록 감점합니다.
+_QUOTES = "\"'()[]"
+# 줄 끝에 오면 말이 쉬는 곳이라 끊기 좋은 문장부호와 가산점입니다.
+_PUNCT_BONUS = (("...", 4), ("?", 5), ("!", 5), (".", 5), (",", 5))
+# 줄 끝에 홀로 남으면 다음 줄로 이어 읽어야 하는 접속어입니다.
+_CONJUNCTIONS = frozenset("하지만 그런데 그리고 그래서 그러니까 그러면 그럼 근데 그래도 그러나 게다가 그리고는 왜냐면 왜냐하면".split())
+# 이름 뒤에 붙는 호칭이라 줄 첫머리에 홀로 오면 어색한 말입니다.
+_HONORIFIC = re.compile(r"^(?:씨|님|짱|쨩|군|양|선배|선생|선생님|공|경)(?:[이가은는을를도의께에]|에게|한테|이랑|랑|하고|이야|야|예요|이에요)?$")
+# 뒤 낱말을 꾸미거나 수식하는 말이라 줄 끝에 홀로 남으면 어색한 낱말입니다.
+_PRE_MODIFIERS = frozenset(
+    "이 그 저 이런 그런 저런 이런저런 어떤 무슨 웬 새 헌 갓 온 전 각 모든 별별 "
+    "한 두 세 네 다섯 여섯 일곱 여덟 아홉 열 몇 첫 "
+    "확 안 못 좀 더 덜 잘 꼭 딱 막 꽤 참 또 늘 다 퍽 쭉 꽉 푹 싹 "
+    "너무 아주 매우 무척 완전 정말 진짜 엄청 되게 제일 가장 훨씬 조금 많이 별로 전혀 절대 "
+    "그냥 이제 아직 벌써 이미 계속 바로 다시 먼저 일단 서로 함께 항상 자주 가끔 "
+    "이렇게 그렇게 저렇게 어떻게 아무 아무런 대체 도대체 혹시 설마 만약".split()
+)
+# 관형형(-ㄴ/-ㄹ/-는/-던) 뒤에 와서 앞말과 붙어 읽히는 의존명사와 그 준말입니다.
+_DEPENDENT_NOUN = re.compile(
+    r"^(?:것|거|건|걸|게|겁|수|리|줄|때|데|듯|만큼|뿐|척|체|채|적|바|터|텐|테|뻔|법|셈|김|탓|"
+    r"대로|동안|중|모양|정도|참|무렵|지경|따위|덕분|때문|뒤|후|순간)"
+)
+# 앞의 본용언과 붙어 읽히는 보조용언입니다. (먹어 버렸어, 해 줘, 가고 싶어, 좋지 않아)
+_AUXILIARY = re.compile(r"^(?:버리|버렸|버려|버린|보|봐|봤|본|볼|주|줘|줬|준|줄|드리|드려|드렸|놓|놔|놨|두|둬|뒀|있|싶|않|말|못하|못해|져|졌)")
+_AUX_LEFT_END = tuple("아어여워와해고게지")
+# 이 낱말로 끝나면 절이 끝나는 곳이라 끊기 자연스럽습니다.
+_CLAUSE_ENDS = ("는데", "은데", "지만", "니까", "으니", "면서", "어서", "아서", "해서", "라서", "려고", "도록", "는지", "면")
+
+
+def _has_final(syllable, finals):
+    """한글 음절의 받침이 finals(받침 번호) 중 하나인지 확인합니다. (ㄴ=4, ㄹ=8)"""
+    code = ord(syllable) - 0xAC00
+    return 0 <= code < 11172 and code % 28 in finals
+
+
+def _pause_bonus(word, next_word):
+    """문장부호로 끝나 말이 쉬는 낱말이면 가산점을 돌려줍니다. 더듬는 말(서... 서운할)은 0입니다."""
+    for mark, bonus in _PUNCT_BONUS:
+        if word.endswith(mark):
+            core = word.rstrip(".,?!").strip(_QUOTES)
+            if len(core) == 1 and next_word.strip(_QUOTES).startswith(core):
+                return 0
+            return bonus
+    return 0
+
+
+def _break_score(left, right, model):
+    """left|right 로 나눌 때의 점수입니다. 낮을수록 좋습니다.
+
+    두 줄 중 긴 줄의 길이를 기본으로, 한 줄이 너무 길거나 짧으면 감점하고,
+    문장부호·절 끝·AI 가 고른 위치는 가산점, 한 덩어리로 읽히는 말 사이는 감점합니다.
+    """
+    longer = max(len(left), len(right))
+    shorter = min(len(left), len(right))
+    score = longer + max(0, longer - MAX_LINE)
+    if shorter < 4:
+        score += 10
+    elif shorter < 7:
+        score += 2
+    if model:
+        score -= _MODEL_BREAK_BONUS
+
+    words = left.split(" ")
+    last_raw = words[-1]
+    first_raw = right.split(" ")[0]
+    bonus = _pause_bonus(last_raw, first_raw)
+    if bonus:
+        return score - bonus
+    last = last_raw.strip(_QUOTES)
+    first = first_raw.strip(_QUOTES).rstrip(".,?!")
+    if not last or not first:
+        return score
+
+    penalty = 0
+    # 첫 줄의 문장부호 뒤에 다음 말의 첫머리만 짧게 남기지 않습니다. (루퍼스 님, 마차\N준비가)
+    for index in range(len(words) - 2, -1, -1):
+        if _pause_bonus(words[index], words[index + 1]):
+            if index + 2 == len(words):
+                penalty = 6
+            break
+    if last in _PRE_MODIFIERS:
+        penalty = max(penalty, 12)
+    if last in _CONJUNCTIONS:
+        penalty = max(penalty, 8)
+    if last[-1].isdigit():
+        penalty = max(penalty, 12)
+    if _has_final(last[-1], (4, 8)) and _DEPENDENT_NOUN.match(first):
+        penalty = max(penalty, 15)
+    if _DEPENDENT_NOUN.match(last) and re.match(r"^(?:있|없|같|알|몰)", first):
+        penalty = max(penalty, 10)
+    if first.startswith("같"):
+        penalty = max(penalty, 12)
+    if _HONORIFIC.match(first):
+        penalty = max(penalty, 12)
+    if last.endswith(_AUX_LEFT_END) and _AUXILIARY.match(first):
+        penalty = max(penalty, 8)
+    if len(last) == 1 and not _DEPENDENT_NOUN.match(last):
+        penalty = max(penalty, 6)
+    if not penalty and last.endswith(_CLAUSE_ENDS):
+        score -= 3
+    return score + penalty
+
+
 def _wrap(runs):
     chars = []
     for index, (text, italic) in enumerate(runs):
@@ -539,27 +658,28 @@ def _wrap(runs):
             chars.append((" ", italic and runs[index - 1][1]))
         chars.extend((char, italic) for char in text)
     plain = "".join(char for char, _italic in chars)
-    if len(plain) <= MAX_LINE:
-        return [chars]
 
+    def unbreak(row):
+        return [(" " if char == BREAK else char, italic) for char, italic in row]
+
+    if len(plain.replace(BREAK, "")) <= MAX_LINE:
+        return [unbreak(chars)]
+
+    flat = plain.replace(BREAK, " ")
     best = None
     for index, char in enumerate(plain):
-        if char != " ":
+        if char not in (" ", BREAK):
             continue
-        left = plain[:index].rstrip()
-        right = plain[index + 1:].lstrip()
+        left = flat[:index].strip()
+        right = flat[index + 1:].strip()
         if not left or not right:
             continue
-        score = max(len(left), len(right))
-        if left[-1] in ".,?!":
-            score -= 4
-        if min(len(left), len(right)) < 4:
-            score += 10
+        score = _break_score(left, right, char == BREAK)
         if best is None or score < best[0]:
             best = (score, index)
     if best is None:
-        return [chars]
-    return [chars[:best[1]], chars[best[1] + 1:]]
+        return [unbreak(chars)]
+    return [unbreak(chars[:best[1]]), unbreak(chars[best[1] + 1:])]
 
 
 def _render_line(chars, italic_open, italic_close):
@@ -599,7 +719,7 @@ def _layout(event, italic_open, italic_close):
         for position, (text, italic) in enumerate(runs):
             if position > 0:
                 chars.append((" ", italic and runs[position - 1][1]))
-            chars.extend((char, italic) for char in text)
+            chars.extend((" " if char == BREAK else char, italic) for char in text)
         line = _render_line(chars, italic_open, italic_close)
         lines.append(("- " + line) if index > 0 else line)
     return lines
