@@ -164,9 +164,9 @@ def whisper_reference(video, out_path, language="ja"):
 
 
 # ---------------------------------------------------------------- alass
-def alass_sync_file(reference, target, output):
+def alass_sync_file(reference, target, output, split_penalty=None):
     """alass 로 target 자막을 reference 자막에 맞춰 output 에 저장합니다."""
-    result = alass_sync.sync(reference, target, output, alass_path=alass_path())
+    result = alass_sync.sync(reference, target, output, split_penalty=split_penalty, alass_path=alass_path())
     for segment in result.segments:
         log.info("    %s", segment)
     if result.clamped:

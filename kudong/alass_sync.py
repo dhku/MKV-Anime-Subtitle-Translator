@@ -52,6 +52,81 @@ def _times(path: str | os.PathLike) -> list[tuple[float, float]]:
     return out
 
 
+# ---------------------------------------------------------------- 기준 자막 정리
+# 표지(화면 글자)·크레딧 줄은 음성과 무관하므로 싱크 기준에서 뺀다.
+# 스타일 이름은 부분 일치(sign_generic, Signs, OP Credits 등),
+# 화자(Name) 칸은 사람 이름과 겹치지 않도록 단어 단위로 비교한다(text, credits, sign 등).
+_SIGN_STYLE = re.compile(
+    r"sign|credit|staff|title|screen|caption|card|telop|note|place|location"
+    r"|テロップ|看板|タイトル|クレジット|スタッフ", re.I)
+_SIGN_NAME = re.compile(
+    r"(?<![a-z])(?:signs?|credits?|staff|text|titles?|screen|captions?|cards?|telop|notes?|tl ?notes?)(?![a-z])"
+    r"|テロップ|看板|タイトル|クレジット|スタッフ", re.I)
+_ASS_DRAWING = re.compile(r"\\p[1-9]")
+_ASS_TAGS = re.compile(r"\{[^{}]*\}")
+_ASS_DEFAULT_FIELDS = ["layer", "start", "end", "style", "name",
+                       "marginl", "marginr", "marginv", "effect", "text"]
+
+
+def is_sign_line(style: str, name: str, text: str) -> bool:
+    """ASS Dialogue 한 줄이 표지·크레딧(화면 글자)인지 판별한다."""
+    return bool(_SIGN_STYLE.search(style or "") or _SIGN_NAME.search(name or "")
+                or _ASS_DRAWING.search(text or ""))
+
+
+def _srt_t(x: float) -> str:
+    ms = int(round(max(0.0, x) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def speech_reference(src: str | os.PathLike, out: str | os.PathLike) -> tuple[Path, int, int]:
+    """ASS/SSA 기준 자막에서 표지·크레딧 줄을 뺀 대사만 SRT로 out에 저장한다.
+
+    반환 (out 경로, 남긴 줄 수, 뺀 줄 수). 남는 대사가 없으면 ValueError.
+    """
+    text = Path(src).read_bytes().decode("utf-8-sig", errors="replace")
+    section, fields = "", None
+    blocks, removed = [], 0
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip().lower()
+            continue
+        if section != "events":
+            continue
+        if s.lower().startswith("format:"):
+            fields = [f.strip().lower() for f in s[7:].split(",")]
+            continue
+        m = re.match(r"dialogue\s*:\s?(.*)$", s, re.I)
+        if not m:
+            continue
+        names = fields if fields and "text" in fields else _ASS_DEFAULT_FIELDS
+        values = m.group(1).split(",", len(names) - 1)
+        if len(values) < len(names):
+            continue
+        row = dict(zip(names, values))
+        body = row.get("text", "")
+        plain = _ASS_TAGS.sub("", body).replace("\\N", " ").replace("\\n", " ").replace("\\h", " ").strip()
+        if is_sign_line(row.get("style", "").strip(), row.get("name", "").strip(), body) or not plain:
+            removed += 1
+            continue
+        try:
+            start, end = _ass_t(row["start"]), _ass_t(row["end"])
+        except (KeyError, ValueError):
+            continue
+        blocks.append((start, end, plain))
+    if not blocks:
+        raise ValueError(f"{src}에서 표지·크레딧을 뺀 대사가 없습니다.")
+    blocks.sort(key=lambda b: (b[0], b[1]))
+    out = Path(out)
+    out.write_text("\n\n".join(f"{i}\n{_srt_t(a)} --> {_srt_t(b)}\n{t}"
+                               for i, (a, b, t) in enumerate(blocks, 1)) + "\n", encoding="utf-8")
+    return out, len(blocks), removed
+
+
 def _fmt(x: float) -> str:
     cs = int(round(max(0.0, x) * 100))
     h, cs = divmod(cs, 360000)

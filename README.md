@@ -39,6 +39,7 @@ NAS에 올려두고 스케줄러만 걸어두면, 새 에피소드가 들어올 
 | `auto` | `jimaku` 를 먼저 하고, 실패하면 `embed` |
 
 `sync_jimaku_to_embed: true` 이면 Jimaku 자막을 내장 자막 기준으로 alass 싱크 보정합니다.
+기준 자막의 표지·크레딧 줄(`sign_generic` 등)은 항상 빼고 대사만으로 맞춥니다.
 내장 자막이 없으면 Whisper(`tiny`, VAD 필터)로 음성에서 레퍼런스 자막을 만듭니다. (`use_whisper: false` 면 싱크 보정을 건너뜀)
 싱크 보정이 실패하면 Jimaku 원래 타이밍으로 저장하고 `finish.txt` 에 사유를 남깁니다.
 
@@ -54,6 +55,7 @@ NAS에 올려두고 스케줄러만 걸어두면, 새 에피소드가 들어올 
 | `global.sync_jimaku_to_embed` | Jimaku 자막 싱크 보정 여부 |
 | `global.use_whisper` | 내장 자막이 없을 때 Whisper 사용 여부 |
 | `global.force_ass` | `true` 면 원문이 SRT여도 번역 자막을 ASS(`.ko.ass`)로 만듦 (기본값 `false`) |
+| `global.alass_split_penalty` | 싱크 보정 시 alass `--split-penalty` 값 (기본값 `3`, 클수록 덜 쪼갬, 0 초과 1000 이하) |
 | `jimaku_priority` | Jimaku 자막 선택 우선순위 (파일명에 포함된 단어 기준, 같은 순위면 ASS > SRT > SSA) |
 | `ai-translate.active` | `openai` / `gemini` / `none`. `none` 이면 번역하지 않고 원문 자막만 저장 |
 | `ai-translate.providers.*` | 제공자별 `api_key`, `model`, `base_url` |
@@ -63,7 +65,7 @@ NAS에 올려두고 스케줄러만 걸어두면, 새 에피소드가 들어올 
 ### anime.yml (작품별)
 
 프로그램 실행시, 자동으로 작품마다 `title`,  `translate_mode` ,`jimaku_keyword` 가 생성됩니다. </br>
-Optional : `translate_mode`, `jimaku_keyword`, `sync_jimaku_to_embed`, `use_whisper`, `force_ass`, `target_path`, `output_path` </br>
+Optional : `translate_mode`, `jimaku_keyword`, `sync_jimaku_to_embed`, `use_whisper`, `force_ass`, `alass_split_penalty`, `target_path`, `output_path` </br>
 해당 항목들을 수정하면 `settings.yml` 전역값 대신 사용합니다.
 
 ```yaml

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import ai_client, jimaku, tools
+from . import ai_client, alass_sync, jimaku, tools
 from .common import episode_code, safe_name
 from .config import Anime, Settings, add_new_titles, load_anime_list, title_key
 from .extract_anime_titles import VIDEO_EXTS, extract_season_episode, extract_title
@@ -128,9 +128,14 @@ def _sync(job, src):
             log.warning("[=] 싱크 보정을 건너뜁니다: %s", desc)
             job.note("싱크 보정", "건너뜀 — " + desc)
             return src
-        log.info("> 레퍼런스: %s", desc)
+        if ref.suffix.lower() in (".ass", ".ssa"):
+            # 표지·크레딧 같은 화면 글자는 음성과 무관하므로 항상 빼고 대사만 기준으로 씁니다.
+            ref, kept, removed = alass_sync.speech_reference(ref, job.work / "reference.speech.srt")
+            desc += " / 표지·크레딧 %d줄 제외, 대사 %d줄" % (removed, kept)
+        penalty = job.anime.alass_split_penalty
+        log.info("> 레퍼런스: %s / split-penalty: %g", desc, penalty)
         out = job.work / ("%s.synced%s" % (src.stem, src.suffix))
-        result = tools.alass_sync_file(ref, src, out)
+        result = tools.alass_sync_file(ref, src, out, split_penalty=penalty)
     except Exception as error:
         log.warning("[=] 싱크 보정에 실패해 Jimaku 원래 타이밍을 사용합니다: %s", error)
         job.note("싱크 보정", "실패 — 원래 타이밍 사용 (%s)" % " ".join(str(error).split()))
@@ -138,8 +143,8 @@ def _sync(job, src):
     offsets = ", ".join("%+.2fs(%d줄)" % (s.offset, s.lines) for s in result.segments[:8])
     if len(result.segments) > 8:
         offsets += ", ..."
-    job.note("싱크 보정", "alass 적용 — 레퍼런스: %s / 구간 %d개: %s%s" % (
-        desc, len(result.segments), offsets,
+    job.note("싱크 보정", "alass 적용 (split-penalty %g) — 레퍼런스: %s / 구간 %d개: %s%s" % (
+        penalty, desc, len(result.segments), offsets,
         " / 0초 고정 %d줄" % result.clamped if result.clamped else ""))
     return out
 

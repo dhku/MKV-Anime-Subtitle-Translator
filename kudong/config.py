@@ -12,6 +12,7 @@ import yaml
 log = logging.getLogger("translator.config")
 
 TRANSLATE_MODES = ("jimaku", "embed", "auto")
+DEFAULT_SPLIT_PENALTY = 3.0  # alass --split-penalty (alass 자체 기본값은 7)
 DEFAULT_PRIORITY = ["ABEMA", "Netflix", "Nekomoe kissaten", "NanakoRaws", "shincaps"]
 LIST_KEY = "mkv_anime_list"
 
@@ -34,6 +35,19 @@ def _mode(value, where):
         raise ConfigError("%s 의 translate_mode '%s' 는 지원하지 않습니다. (%s 중 하나)"
                           % (where, value, ", ".join(TRANSLATE_MODES)))
     return mode
+
+
+def _split_penalty(value, default, where):
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = None
+    if isinstance(value, bool) or number is None or not 0 < number <= 1000:
+        raise ConfigError("%s 의 alass_split_penalty '%s' 는 0보다 크고 1000 이하인 숫자여야 합니다."
+                          % (where, value))
+    return number
 
 
 def _priority(value):
@@ -64,6 +78,7 @@ class Settings:
     sync_jimaku_to_embed: bool = True
     use_whisper: bool = True
     force_ass: bool = False
+    alass_split_penalty: float = DEFAULT_SPLIT_PENALTY
     jimaku_priority: list = field(default_factory=lambda: list(DEFAULT_PRIORITY))
 
     def resolve(self, path):
@@ -79,6 +94,7 @@ global:
   sync_jimaku_to_embed: true # jimaku 자막을 내장 자막 기준으로 싱크를 맞춘다 (기본값 true)
   use_whisper: true # 내장 자막이 없을 때 Whisper로 레퍼런스 자막 생성 여부
   force_ass: false # true면 원문이 SRT여도 번역 자막을 ASS로 만듦 (기본값 false)
+  alass_split_penalty: 3 # 싱크 보정 시 alass 분할 패널티 (기본값 3, 클수록 덜 쪼갬, 0 초과 1000 이하)
 
 # Jimaku 자막 선택 우선순위. 파일명에 앞쪽 단어가 들어간 자막을 먼저 고릅니다.
 jimaku_priority:
@@ -143,6 +159,7 @@ def load_settings(base_dir):
     settings.sync_jimaku_to_embed = _bool(get("sync_jimaku_to_embed"), True)
     settings.use_whisper = _bool(get("use_whisper"), True)
     settings.force_ass = _bool(get("force_ass"), False)
+    settings.alass_split_penalty = _split_penalty(get("alass_split_penalty"), DEFAULT_SPLIT_PENALTY, "settings.yml")
     priority = _priority(get("jimaku_priority"))
     settings.jimaku_priority = priority if priority is not None else list(DEFAULT_PRIORITY)
     return settings
@@ -157,6 +174,7 @@ class Anime:
     sync_jimaku_to_embed: bool
     use_whisper: bool
     force_ass: bool
+    alass_split_penalty: float
     target_path: Path
     output_path: Path
     jimaku_priority: list
@@ -278,6 +296,8 @@ def load_anime_list(settings):
 
         try:
             mode = _mode(pick("translate_mode", settings.translate_mode), "anime.yml '%s'" % title)
+            split_penalty = _split_penalty(item.get("alass_split_penalty"), settings.alass_split_penalty,
+                                           "anime.yml '%s'" % title)
         except ConfigError as error:
             log.error("[-] %s → 이 작품은 건너뜁니다.", error)
             continue
@@ -289,6 +309,7 @@ def load_anime_list(settings):
             sync_jimaku_to_embed=_bool(item.get("sync_jimaku_to_embed"), settings.sync_jimaku_to_embed),
             use_whisper=_bool(item.get("use_whisper"), settings.use_whisper),
             force_ass=_bool(item.get("force_ass"), settings.force_ass),
+            alass_split_penalty=split_penalty,
             target_path=settings.resolve(pick("target_path", settings.target_path)),
             output_path=settings.resolve(pick("output_path", settings.output_path)),
             jimaku_priority=priority if priority is not None else settings.jimaku_priority,
