@@ -14,6 +14,9 @@ from .extract_anime_titles import VIDEO_EXTS, extract_season_episode, extract_ti
 log = logging.getLogger("translator")
 
 FINISH_FILE = "finish.txt"
+# 싱크 기준 자막을 자르는 위치 = 맞출 자막의 마지막 대사 끝 + 이 값(초).
+# 두 자막의 최대 어긋남(지금까지 5~10초)보다 크고, 본편 끝과 다음화 예고 사이 간격(약 1분 30초)보다 작아야 합니다.
+REFERENCE_TAIL_MARGIN = 60.0
 LANG_TAG = {"ja": "ja", "en": "en"}
 
 
@@ -128,10 +131,19 @@ def _sync(job, src):
             log.warning("[=] 싱크 보정을 건너뜁니다: %s", desc)
             job.note("싱크 보정", "건너뜀 — " + desc)
             return src
-        if ref.suffix.lower() in (".ass", ".ssa"):
-            # 표지·크레딧 같은 화면 글자는 음성과 무관하므로 항상 빼고 대사만 기준으로 씁니다.
-            ref, kept, removed = alass_sync.speech_reference(ref, job.work / "reference.speech.srt")
-            desc += " / 표지·크레딧 %d줄 제외, 대사 %d줄" % (removed, kept)
+        # 표지·크레딧 같은 화면 글자는 음성과 무관하므로 항상 빼고 대사만 기준으로 씁니다. (ASS/SSA)
+        # 맞출 자막이 끝난 뒤 한참 지나서 나오는 기준 자막 줄(다음화 예고 등)도 뺍니다.
+        # 맞출 자막에 없는 끝부분 대사에 alass가 마지막 몇 줄을 끌고 가는 것을 막습니다.
+        target_end = alass_sync.last_end(src)
+        until = target_end + REFERENCE_TAIL_MARGIN if target_end is not None else None
+        is_ass = ref.suffix.lower() in (".ass", ".ssa")
+        ref, kept, removed, tail = alass_sync.speech_reference(
+            ref, job.work / "reference.speech.srt", until=until)
+        if is_ass:
+            desc += " / 표지·크레딧 %d줄 제외" % removed
+        if tail:
+            desc += " / 끝부분 %d줄 제외 (맞출 자막 끝 +%gs 이후)" % (tail, REFERENCE_TAIL_MARGIN)
+        desc += " / 대사 %d줄" % kept
         penalty = job.anime.alass_split_penalty
         log.info("> 레퍼런스: %s / split-penalty: %g", desc, penalty)
         out = job.work / ("%s.synced%s" % (src.stem, src.suffix))
@@ -143,9 +155,14 @@ def _sync(job, src):
     offsets = ", ".join("%+.2fs(%d줄)" % (s.offset, s.lines) for s in result.segments[:8])
     if len(result.segments) > 8:
         offsets += ", ..."
-    job.note("싱크 보정", "alass 적용 (split-penalty %g) — 레퍼런스: %s / 구간 %d개: %s%s" % (
+    suspicious = ""
+    if result.suspicious:
+        suspicious = " / 의심 구간 %d개 (보정 안 함): %s" % (len(result.suspicious), ", ".join(
+            "%s~%s %+.2fs(%d줄)" % (alass_sync._fmt(s.start), alass_sync._fmt(s.end), s.offset, s.lines)
+            for s in result.suspicious))
+    job.note("싱크 보정", "alass 적용 (split-penalty %g) — 레퍼런스: %s / 구간 %d개: %s%s%s" % (
         penalty, desc, len(result.segments), offsets,
-        " / 0초 고정 %d줄" % result.clamped if result.clamped else ""))
+        " / 0초 고정 %d줄" % result.clamped if result.clamped else "", suspicious))
     return out
 
 

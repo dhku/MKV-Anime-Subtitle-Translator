@@ -82,14 +82,9 @@ def _srt_t(x: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def speech_reference(src: str | os.PathLike, out: str | os.PathLike) -> tuple[Path, int, int]:
-    """ASS/SSA 기준 자막에서 표지·크레딧 줄을 뺀 대사만 SRT로 out에 저장한다.
-
-    반환 (out 경로, 남긴 줄 수, 뺀 줄 수). 남는 대사가 없으면 ValueError.
-    """
-    text = Path(src).read_bytes().decode("utf-8-sig", errors="replace")
+def _ass_dialogues(text: str):
+    """ASS/SSA 본문에서 (시작, 끝, 대사, 표지·크레딧 여부)를 차례로 낸다. 대사는 태그를 뺀 글자."""
     section, fields = "", None
-    blocks, removed = [], 0
     for ln in text.splitlines():
         s = ln.strip()
         if s.startswith("[") and s.endswith("]"):
@@ -110,21 +105,65 @@ def speech_reference(src: str | os.PathLike, out: str | os.PathLike) -> tuple[Pa
         row = dict(zip(names, values))
         body = row.get("text", "")
         plain = _ASS_TAGS.sub("", body).replace("\\N", " ").replace("\\n", " ").replace("\\h", " ").strip()
-        if is_sign_line(row.get("style", "").strip(), row.get("name", "").strip(), body) or not plain:
-            removed += 1
-            continue
         try:
             start, end = _ass_t(row["start"]), _ass_t(row["end"])
         except (KeyError, ValueError):
             continue
-        blocks.append((start, end, plain))
+        sign = is_sign_line(row.get("style", "").strip(), row.get("name", "").strip(), body)
+        yield start, end, plain, sign
+
+
+def _srt_dialogues(text: str):
+    """SRT 본문에서 (시작, 끝, 대사, False)를 차례로 낸다. SRT에는 표지·크레딧 구분이 없다."""
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
+        lines = block.strip().splitlines()
+        for i, ln in enumerate(lines):
+            m = _SRT_TIME.search(ln)
+            if not m:
+                continue
+            g = m.groups()
+            a = list(map(int, g))
+            t = lambda h, mi, s_, f, n: h * 3600 + mi * 60 + s_ + f / (10 ** n)
+            plain = " ".join(x.strip() for x in lines[i + 1:] if x.strip())
+            yield t(*a[0:4], len(g[3])), t(*a[4:8], len(g[7])), re.sub(r"<[^>]+>", "", plain).strip(), False
+            break
+
+
+def speech_reference(src: str | os.PathLike, out: str | os.PathLike, *,
+                     until: float | None = None) -> tuple[Path, int, int, int]:
+    """기준 자막에서 싱크 기준으로 쓸 대사만 SRT로 out에 저장한다.
+
+    - ASS/SSA는 표지·크레딧 줄과 빈 줄을 뺀다. SRT(Whisper, 텍스트 내장 자막)는 빈 줄만 뺀다.
+    - until이 있으면 시작 시간이 until보다 큰 줄을 뺀다. 맞출 자막에는 없고 기준 자막에만 있는
+      끝부분(다음화 예고 등)에 alass가 끌려가지 않게 하려는 것이다. None이면 자르지 않는다.
+
+    반환 (out 경로, 남긴 줄 수, 표지·크레딧 등으로 뺀 줄 수, 끝부분에서 뺀 줄 수).
+    남는 대사가 없으면 ValueError.
+    """
+    text = Path(src).read_bytes().decode("utf-8-sig", errors="replace")
+    rows = (_ass_dialogues(text) if Path(src).suffix.lower() in (".ass", ".ssa")
+            else _srt_dialogues(text))
+    blocks, removed, tail = [], 0, 0
+    for start, end, plain, sign in rows:
+        if sign or not plain:
+            removed += 1
+        elif until is not None and start > until:
+            tail += 1
+        else:
+            blocks.append((start, end, plain))
     if not blocks:
-        raise ValueError(f"{src}에서 표지·크레딧을 뺀 대사가 없습니다.")
+        raise ValueError(f"{src}에서 싱크 기준으로 쓸 대사가 없습니다.")
     blocks.sort(key=lambda b: (b[0], b[1]))
     out = Path(out)
     out.write_text("\n\n".join(f"{i}\n{_srt_t(a)} --> {_srt_t(b)}\n{t}"
                                for i, (a, b, t) in enumerate(blocks, 1)) + "\n", encoding="utf-8")
-    return out, len(blocks), removed
+    return out, len(blocks), removed, tail
+
+
+def last_end(path: str | os.PathLike) -> float | None:
+    """자막 파일에서 가장 늦게 끝나는 줄의 끝 시간(초). 줄이 없으면 None."""
+    times = _times(path)
+    return max(e for _, e in times) if times else None
 
 
 def _fmt(x: float) -> str:
@@ -153,6 +192,7 @@ class SyncResult:
     segments: list[Segment] = field(default_factory=list)
     clamped: int = 0            # 0초 아래로 밀려 시작이 0초로 고정된 줄 수 (표시 시간은 유지되지만 위치가 틀림)
     log: str = ""
+    suspicious: list[Segment] = field(default_factory=list)   # 구간 점프 검사에 걸린 구간 (경고만, 고치지 않음)
 
 
 # ---------------------------------------------------------------- alass 실행
@@ -187,6 +227,25 @@ def _segments(orig, new, tol: float = 0.015) -> list[Segment]:
     return segs
 
 
+def check_segments(segments: list[Segment], *, max_lines: int = 10,
+                   max_jump: float = 30.0) -> list[int]:
+    """구간 점프 검사. 의심 구간의 segments 인덱스 목록을 반환한다.
+
+    줄 수가 max_lines 이하이고 이웃 구간과의 오프셋 차이가 max_jump초보다 크면 의심한다.
+    가운데 구간은 양쪽 이웃 모두와 차이가 클 때만, 맨 앞·맨 뒤 구간은 이웃 하나와만 비교한다.
+    구간이 하나뿐이면 검사하지 않는다.
+    (예: 한쪽 자막에만 있는 예고 대사에 끌려가 몇 줄만 100초 넘게 밀린 구간)
+    """
+    bad = []
+    for i, seg in enumerate(segments):
+        if seg.lines > max_lines:
+            continue
+        near = segments[max(0, i - 1):i] + segments[i + 1:i + 2]
+        if near and all(abs(seg.offset - n.offset) > max_jump for n in near):
+            bad.append(i)
+    return bad
+
+
 def sync(reference: str | os.PathLike,
          target: str | os.PathLike,
          output: str | os.PathLike,
@@ -196,7 +255,10 @@ def sync(reference: str | os.PathLike,
          fix_framerate: bool = False,
          exact: bool = True,
          alass_path: str | None = None,
-         timeout: float = 300) -> SyncResult:
+         timeout: float = 300,
+         check: bool = True,
+         max_lines: int = 10,
+         max_jump: float = 30.0) -> SyncResult:
     """target 자막을 reference(자막 또는 영상)에 맞춰 output에 저장한다.
 
     split          False면 전체에 오프셋 하나만 적용 (alass -l)
@@ -205,6 +267,8 @@ def sync(reference: str | os.PathLike,
     exact          True면 속도 최적화를 끈다 (alass -O 0). 기본 켜짐.
                    alass 기본값(-O 1)은 근사 계산이라 시간 정밀도가 조금만 달라도
                    (예: ASS 센티초 vs SRT 밀리초) 결과가 0.1초 정도 달라질 수 있다.
+    check          True면 구간 점프 검사(check_segments) 결과를 result.suspicious에 담는다.
+                   결과 파일은 고치지 않는다.
     """
     exe = find_alass(alass_path)
     target, output = Path(target), Path(output)
@@ -238,8 +302,11 @@ def sync(reference: str | os.PathLike,
         raise RuntimeError(f"줄 수가 다릅니다: 원본 {len(orig)}, 결과 {len(new)}")
 
     clamped = sum(1 for (os_, _), (ns, _) in zip(orig, new) if ns == 0.0 and os_ > 0)
-    return SyncResult(output=output, segments=_segments(orig, new),
-                      clamped=clamped, log=log)
+    segments = _segments(orig, new)
+    suspicious = ([segments[i] for i in check_segments(segments, max_lines=max_lines, max_jump=max_jump)]
+                  if check else [])
+    return SyncResult(output=output, segments=segments, clamped=clamped, log=log,
+                      suspicious=suspicious)
 
 
 # ---------------------------------------------------------------- CLI
@@ -263,6 +330,8 @@ if __name__ == "__main__":
              exact=not a.fast, alass_path=a.alass)
     for s in r.segments:
         print(s)
+    for s in r.suspicious:
+        print(f"주의: 의심 구간 {s}")
     if r.clamped:
         print(f"주의: {r.clamped}줄이 0초 아래로 밀려 시작이 0초로 고정됐습니다.")
     print("저장:", r.output)

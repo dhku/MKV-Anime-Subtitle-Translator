@@ -171,4 +171,6 @@ def alass_sync_file(reference, target, output, split_penalty=None):
         log.info("    %s", segment)
     if result.clamped:
         log.warning("[=] %d줄이 0초 아래로 밀려 시작이 0초로 고정됐습니다.", result.clamped)
+    for segment in result.suspicious:
+        log.warning("[=] 의심 구간 (줄 수가 적고 이웃 구간과 오프셋이 크게 다름, 보정 안 함): %s", segment)
     return result
