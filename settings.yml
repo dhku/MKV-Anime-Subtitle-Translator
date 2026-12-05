@@ -20,7 +20,7 @@ jimaku_priority:
 # AI 자막 번역. active 만 바꾸면 제공자가 바뀝니다. 기본값 none 은 번역을 사용하지 않습니다.
 # API 키는 사용할 제공자의 api_key 에 적습니다.
 ai-translate:
-  active: none # openai 또는 gemini 또는 타 제공자 (Claude, DeepSeek, etc.)
+  active: none # openai, gemini, claude, deepseek 또는 providers 에 직접 추가한 제공자 이름
   concurrency: 3 # 동시에 보낼 번역 요청 수 (기본값: 3, 1이면 순서대로). 429 오류가 나면 줄이세요
   glossary: true # true면 작품별 용어집을 쓰고 매 화 새 항목을 덧붙임 (없으면 새로 만듦), false면 용어집을 사용하지 않음
   item_batch: 200 # SRT, ASS, SSA 를 한 요청에 넣을 대사 수 (기본값: 200, 1~4000). 응답에서 줄을 빠뜨리면 줄이세요
@@ -33,6 +33,10 @@ ai-translate:
       api_key: ""
       model: gemini-3.1-pro-preview
       base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+    claude:
+      api_key: ""
+      model: claude-opus-5-5
+      base_url: "https://api.anthropic.com/v1/"
     deepseek:
       api_key: ""
       model: deepseek-v4-pro

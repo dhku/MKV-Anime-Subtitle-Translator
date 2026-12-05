@@ -223,7 +223,7 @@ def resolve_provider(settings_path):
     if active in OFF_VALUES:
         raise AiClientError(
             "AI 번역이 꺼져 있습니다.\n"
-            "settings.yml의 ai-translate.active를 openai 또는 gemini로 바꾼 뒤 API 키를 입력하세요."
+            "settings.yml의 ai-translate.active를 openai, gemini, claude, deepseek 중 하나로 바꾼 뒤 API 키를 입력하세요."
         )
 
     providers = section.get("providers") or {}

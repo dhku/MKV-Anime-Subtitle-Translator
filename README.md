@@ -19,7 +19,7 @@ NAS에 올려두고 스케줄러만 걸어두면, 새 에피소드가 들어올 
 
 * 내장 자막 또는 Whisper 음성 인식으로 alass 싱크 보정 
 
-- OpenAI / Gemini 번역 + 작품별 용어집으로 일관된 고유명사 
+- OpenAI / Gemini / Claude / DeepSeek 번역 + 작품별 용어집으로 일관된 고유명사 
 - `output/작품명/S01E03/` 구조로 깔끔하게 정리, 처리한 회차는 건너뜀
 
 ## 동작 순서
@@ -41,6 +41,8 @@ NAS에 올려두고 스케줄러만 걸어두면, 새 에피소드가 들어올 
 `sync_jimaku_to_embed: true` 이면 Jimaku 자막을 내장 자막 기준으로 alass 싱크 보정합니다.
 기준 자막의 표지·크레딧 줄(`sign_generic` 등)은 항상 빼고 대사만으로 맞춥니다.
 내장 자막이 없으면 Whisper(`tiny`, VAD 필터)로 음성에서 레퍼런스 자막을 만듭니다. (`use_whisper: false` 면 싱크 보정을 건너뜀)
+Jimaku 자막의 마지막 대사가 끝나고 60초가 지난 뒤에 시작하는 기준 자막 줄도 뺍니다. 기준 자막에만 있는 다음화 예고 대사에 마지막 몇 줄이 끌려가는 것을 막기 위해서입니다.
+싱크 결과에서 줄 수가 적은데(10줄 이하) 이웃 구간과 오프셋이 30초 넘게 다른 구간은 의심 구간으로 로그와 `finish.txt` 에 경고를 남깁니다. (결과는 고치지 않음)
 싱크 보정이 실패하면 Jimaku 원래 타이밍으로 저장하고 `finish.txt` 에 사유를 남깁니다.
 
 ## 설정 파일
@@ -57,10 +59,31 @@ NAS에 올려두고 스케줄러만 걸어두면, 새 에피소드가 들어올 
 | `global.force_ass` | `true` 면 원문이 SRT여도 번역 자막을 ASS(`.ko.ass`)로 만듦 (기본값 `false`) |
 | `global.alass_split_penalty` | 싱크 보정 시 alass `--split-penalty` 값 (기본값 `3`, 클수록 덜 쪼갬, 0 초과 1000 이하) |
 | `jimaku_priority` | Jimaku 자막 선택 우선순위 (파일명에 포함된 단어 기준, 같은 순위면 ASS > SRT > SSA) |
-| `ai-translate.active` | `openai` / `gemini` / `none`. `none` 이면 번역하지 않고 원문 자막만 저장 |
+| `ai-translate.active` | `openai` / `gemini` / `claude` / `deepseek` / `none` (또는 `providers` 에 직접 추가한 이름). `none` 이면 번역하지 않고 원문 자막만 저장 |
 | `ai-translate.providers.*` | 제공자별 `api_key`, `model`, `base_url` |
 
 > `ai-translate.active: none` 으로 처리한 에피소드도 `finish.txt` 가 생기므로, 나중에 번역을 켜고 다시 만들려면 해당 에피소드 폴더를 지우세요.
+
+기본으로 들어 있는 제공자입니다. 모두 OpenAI 호환 API로 호출하므로, 사용할 제공자의 `api_key` 를 적고 `active` 를 그 이름으로 바꾸면 됩니다.
+
+| 제공자 | 기본 `model` | `base_url` |
+| --- | --- | --- |
+| `openai` | `gpt-5.5` | `https://api.openai.com/v1` |
+| `gemini` | `gemini-3.1-pro-preview` | `https://generativelanguage.googleapis.com/v1beta/openai/` |
+| `claude` | `claude-opus-5-5` | `https://api.anthropic.com/v1/` |
+| `deepseek` | `deepseek-v4-pro` | `https://api.deepseek.com` |
+
+```yaml
+ai-translate:
+  active: claude
+  providers:
+    claude:
+      api_key: "sk-ant-..."
+      model: claude-opus-5-5
+      base_url: "https://api.anthropic.com/v1/"
+```
+
+그 밖의 OpenAI 호환 제공자도 `providers` 아래에 같은 형식으로 추가해 쓸 수 있습니다. (`openai`, `gemini` 외에는 `base_url` 이 꼭 필요)
 
 ### anime.yml (작품별)
 
