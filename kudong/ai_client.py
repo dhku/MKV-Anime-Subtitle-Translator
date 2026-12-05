@@ -803,6 +803,11 @@ def _rewrite_subtitle(text, ext, translator, glossary_path, title, out_ext=None)
         "> 정리: 원본 %d개 → %d개 (같은 시간 병합 %d개, 효과음·가사·라벨 줄 제거 %d개)",
         stats["source"], len(events), stats["merged"], removed,
     )
+    if stats["chinese"] or stats["fansub"]:
+        log.info(
+            "> 중국어 제외: 중국어 줄 %d개, 자막 제작팀 문구 %d개 (원문 자막은 그대로 둡니다)",
+            stats["chinese"], stats["fansub"],
+        )
 
     parts = [part for event in events for part in event.parts() if part.ko == ""]
     log.info("번역 대상 => %d줄", len(parts))

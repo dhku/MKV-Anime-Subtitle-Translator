@@ -81,6 +81,21 @@ _SFX_LABEL = re.compile(r"音|拍手|笑|泣き|息|悲鳴|歓声|ため息|咳|
 _SCREEN_STYLE = re.compile(r"sign|title|screen|caption|card|place|location|telop|テロップ|看板|タイトル", re.I)
 _SONG_STYLE = re.compile(r"^(?:op|ed)(?:$|[\s_\-\d])|song|kara|lyric|歌", re.I)
 _ASS_DRAWING = re.compile(r"\\p[1-9]")
+# 중국어·일본어 이중 자막([CHS, JPN] 등)의 중국어 줄을 가려내는 데 씁니다.
+# 일본어에서 쓰지 않는 간체자만 모았습니다. (来·会·当·机·里·了·的처럼 일본어에도 있는 글자는 넣지 않습니다)
+_SIMPLIFIED = re.compile(
+    "[这们说时吗为东书车见长问间开关难还进过对话认识让请谁给经现实觉头买卖带样爱专业务"
+    "试仅译轴压护鹅么骗颗娇摇赢梦动从边该发处应变总约气钱饭师乐听语读调谢阳阴图团园远运单亲]"
+)
+_CHINESE_STYLE_NAME = re.compile(r"(?:^|[_\-\s.])(?:ch|chs|cht|chi|cn|sc|tc|zh)(?:$|[_\-\s.\d])|中", re.I)
+_JP_STYLE_NAME = re.compile(r"(?:^|[_\-\s.])(?:jp|jpn|jap|ja)(?:$|[_\-\s.\d])|日", re.I)
+# 중국어 자막 제작팀의 안내문·스태프 명단입니다. (本字幕由喵萌奶茶屋制作…, 翻译：… 校对：… 时轴：…)
+_FANSUB = re.compile(
+    r"字幕[组組]|本字幕|[仅僅]供|禁止商用|商[业業]用途|喵萌|奶茶屋"
+    r"|(?:翻[译譯]|校[对對]|[时時]轴|時軸|后期|[压壓]制|日校|[听聽][译譯]|[监監]制|特效|片源|[润潤]色)\s*[:：]"
+)
+# 이중 자막으로 볼 중국어 스타일 줄의 최소 비율입니다. 일본어 자막에 중국어 스태프 줄만 섞인 경우와 구분합니다.
+_BILINGUAL_RATIO = 0.3
 _ASS_TOKEN = re.compile(r"(\{[^{}]*\}|\\N|\\n|\\h)")
 _SRT_TOKEN = re.compile(r"(<[^<>]*>|\{[^{}]*\})")
 
@@ -167,7 +182,62 @@ def _new_group(groups, order, start, end):
     return group
 
 
-def _finish_groups(order, count):
+def _plain(text):
+    return re.sub("[" + _MARKS + "]", "", text or "")
+
+
+def _is_chinese(text):
+    """가나가 없고 일본어에서 쓰지 않는 간체자가 들어간 줄이면 중국어로 봅니다.
+    한자만 있는 일본어 대사(朝, 了解!)는 간체자가 없으므로 남습니다."""
+    plain = _plain(text)
+    return _KANA.search(plain) is None and _SIMPLIFIED.search(plain) is not None
+
+
+def _chinese_styles(rows):
+    """rows: (스타일 이름, [(줄, 색)]) 목록. 통째로 뺄 중국어 스타일 이름 집합을 돌려줍니다.
+    가나가 거의 없고(10% 이하) 간체자 줄이 있거나 이름이 Dial_CH 처럼 중국어를 나타내는 스타일이 대상입니다.
+    중국어 스타일이 대사의 상당 부분이면 이중 자막으로 보고, 가나가 한 줄도 없는 나머지 스타일
+    (중국어 부제 등)도 뺍니다. 이름이 Dial_JP 처럼 일본어를 나타내는 스타일은 남깁니다."""
+    stats = {}
+    for style, lines in rows:
+        for text, _color in lines:
+            plain = _plain(text).strip()
+            if not plain:
+                continue
+            item = stats.setdefault(style, [0, 0, 0])  # 줄 수, 가나 줄, 간체자 줄
+            item[0] += 1
+            if _KANA.search(plain):
+                item[1] += 1
+            elif _SIMPLIFIED.search(plain):
+                item[2] += 1
+    chinese = {
+        style for style, (total, kana, simplified) in stats.items()
+        if kana <= total * 0.1 and (simplified or _CHINESE_STYLE_NAME.search(style))
+    }
+    all_lines = sum(item[0] for item in stats.values())
+    chinese_lines = sum(stats[style][0] for style in chinese)
+    if chinese and chinese_lines >= all_lines * _BILINGUAL_RATIO:
+        chinese |= {
+            style for style, (_total, kana, _simplified) in stats.items()
+            if kana == 0 and not _JP_STYLE_NAME.search(style)
+        }
+    return chinese
+
+
+def _has_fansub(lines):
+    """중국어 자막 제작팀 안내문·스태프 명단이 들어간 자막 줄인지 확인합니다. 이런 줄은 통째로 뺍니다."""
+    return any(_FANSUB.search(_plain(text)) for text, _color in lines)
+
+
+def _drop_chinese_lines(lines, dropped):
+    """한 자막 줄 안에 일본어와 중국어가 \\N 으로 함께 있으면 중국어 줄만 뺍니다."""
+    kept = [(text, color) for text, color in lines if not _is_chinese(text)]
+    if len(kept) < len(lines):
+        dropped["chinese"] += 1
+    return kept
+
+
+def _finish_groups(order, count, kept, dropped):
     raws = []
     for group in order:
         entries = sorted(group["entries"], key=lambda entry: entry["sort"])
@@ -184,7 +254,12 @@ def _finish_groups(order, count):
             "song": any(entry["song"] for entry in entries),
         })
     raws.sort(key=lambda raw: (raw["seconds"], raw["index"]))
-    return raws, {"source": count, "merged": count - len(raws)}
+    return raws, {
+        "source": count,
+        "merged": kept - len(raws),
+        "chinese": dropped["chinese"],
+        "fansub": dropped["fansub"],
+    }
 
 
 def _ass_text_lines(raw):
@@ -227,8 +302,7 @@ def _ass_text_lines(raw):
 def parse_ass(text):
     section = ""
     fields = None
-    groups = {}
-    order = []
+    rows = []
     count = 0
     for line in _normalize_newlines(text).split("\n"):
         stripped = line.strip()
@@ -254,8 +328,26 @@ def parse_ass(text):
         if _ASS_DRAWING.search(body):
             continue
         lines, pos, karaoke = _ass_text_lines(body)
+        rows.append((row, lines, pos, karaoke))
+
+    chinese_styles = _chinese_styles([(row.get("style", "").strip(), lines) for row, lines, _pos, _karaoke in rows])
+    dropped = {"chinese": 0, "fansub": 0}
+    groups = {}
+    order = []
+    kept = 0
+    for row, lines, pos, karaoke in rows:
         style = row.get("style", "").strip()
         name = row.get("name", "").strip()
+        if _has_fansub(lines):
+            dropped["fansub"] += 1
+            continue
+        if style in chinese_styles:
+            dropped["chinese"] += 1
+            continue
+        lines = _drop_chinese_lines(lines, dropped)
+        if not lines:
+            continue
+        kept += 1
         group = _new_group(groups, order, row.get("start", "").strip(), row.get("end", "").strip())
         x, y = pos if pos else (0.0, 1e9)
         group["entries"].append({
@@ -265,7 +357,7 @@ def parse_ass(text):
             "screen": bool(_SCREEN_STYLE.search(style) or _SCREEN_STYLE.search(name)),
             "song": bool(karaoke or _SONG_STYLE.search(style)),
         })
-    return _finish_groups(order, count)
+    return _finish_groups(order, count, kept, dropped)
 
 
 def _srt_line(raw, color):
@@ -295,6 +387,8 @@ def parse_srt(text):
     groups = {}
     order = []
     count = 0
+    kept = 0
+    dropped = {"chinese": 0, "fansub": 0}
     for block in re.split(r"\n[ \t]*\n", _normalize_newlines(text).strip()):
         lines = block.split("\n")
         time_index = None
@@ -315,6 +409,15 @@ def parse_srt(text):
                 continue
             marked, color = _srt_line(line, color)
             body.append((marked, color))
+        # SRT 에는 스타일이 없으므로 줄 단위로만 중국어를 뺍니다.
+        if _has_fansub(body):
+            dropped["fansub"] += 1
+            continue
+        had_body = bool(body)
+        body = _drop_chinese_lines(body, dropped)
+        if had_body and not body:
+            continue
+        kept += 1
         group = _new_group(groups, order, timing.group(1), timing.group(2))
         group["entries"].append({
             "sort": (0, 0, len(group["entries"])),
@@ -323,7 +426,7 @@ def parse_srt(text):
             "screen": False,
             "song": False,
         })
-    return _finish_groups(order, count)
+    return _finish_groups(order, count, kept, dropped)
 
 
 def _clean_spaces(text):
