@@ -56,8 +56,8 @@ Jimaku 자막의 마지막 대사가 끝나고 60초가 지난 뒤에 시작하�
 | `global.translate_mode` | `jimaku` / `embed` / `auto` |
 | `global.sync_jimaku_to_embed` | Jimaku 자막 싱크 보정 여부 |
 | `global.use_whisper` | 내장 자막이 없을 때 Whisper 사용 여부 |
-| `global.force_ass` | `true` 면 원문이 SRT여도 번역 자막을 ASS(`.ko.ass`)로 만듦 (기본값 `false`) |
-| `global.copy_to_target` | `true` 면 처리가 끝난 뒤 한국어 자막(`.ko.*`)을 동영상과 같은 폴더(target)에도 복사 (기본값 `false`, 같은 이름 파일은 덮어씀) |
+| `global.force_ass` | `true` 면 원문이 SRT여도 번역 자막을 ASS(`.ko.ass`)로 만듦 (기본값 `true`) |
+| `global.copy_to_target` | `true` 면 처리가 끝난 뒤 한국어 자막(`.ko.*`)을 동영상과 같은 폴더(target)에도 복사 (기본값 `true`, 같은 이름 파일은 덮어씀) |
 | `global.alass_split_penalty` | 싱크 보정 시 alass `--split-penalty` 값 (기본값 `3`, 클수록 덜 쪼갬, 0 초과 1000 이하) |
 | `jimaku_priority` | Jimaku 자막 선택 우선순위 (파일명에 포함된 단어 기준, 같은 순위면 ASS > SRT > SSA) |
 | `ai-translate.active` | `openai` / `gemini` / `claude` / `deepseek` / `none` (또는 `providers` 에 직접 추가한 이름). `none` 이면 번역하지 않고 원문 자막만 저장 |
