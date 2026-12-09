@@ -221,6 +221,27 @@ def run_mode(job):
 
 
 # ---------------------------------------------------------------- 에피소드 처리
+def _copy_to_target(job):
+    """copy_to_target: 한국어 자막(.ko.*)을 동영상 옆에도 복사합니다. 실패해도 에피소드는 실패로 보지 않습니다."""
+    names = [name for name in job.out_files if name.startswith(job.base + ".ko.")]
+    if not names:
+        log.info("> 한국어 자막이 없어 target 폴더에 복사하지 않습니다.")
+        job.note("target 복사", "안 함 — 한국어 자막 없음")
+        return
+    folder = job.ep.video.parent
+    for name in names:
+        dest = folder / name
+        try:
+            existed = dest.exists()
+            shutil.copyfile(job.out_files[name], dest)
+        except OSError as error:
+            log.warning("[=] 한국어 자막을 target 폴더에 복사하지 못했습니다: %s — %s", dest, error)
+            job.note("target 복사", "실패 — %s (%s)" % (dest, " ".join(str(error).split())))
+            continue
+        log.info("[+] 한국어 자막을 target 폴더에 복사했습니다%s: %s", " (덮어씀)" if existed else "", dest)
+        job.note("target 복사", "%s%s" % (dest, " (기존 파일 덮어씀)" if existed else ""))
+
+
 def _write_finish(path, job, used_mode, started):
     elapsed = int((datetime.now() - started).total_seconds())
     lines = [
@@ -260,6 +281,8 @@ def process_episode(settings, anime, ep):
             ep_dir.mkdir(parents=True, exist_ok=True)
             for name, path in job.out_files.items():
                 shutil.copyfile(path, ep_dir / name)
+            if anime.copy_to_target:
+                _copy_to_target(job)
             _write_finish(finish, job, used_mode, started)
     except Exception as error:
         log.error("[-] 실패: %s %s — %s", anime.title, ep.code, error)

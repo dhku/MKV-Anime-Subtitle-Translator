@@ -78,6 +78,7 @@ class Settings:
     sync_jimaku_to_embed: bool = True
     use_whisper: bool = True
     force_ass: bool = False
+    copy_to_target: bool = False
     alass_split_penalty: float = DEFAULT_SPLIT_PENALTY
     jimaku_priority: list = field(default_factory=lambda: list(DEFAULT_PRIORITY))
 
@@ -94,6 +95,7 @@ global:
   sync_jimaku_to_embed: true # jimaku 자막을 내장 자막 기준으로 싱크를 맞춘다 (기본값 true)
   use_whisper: true # 내장 자막이 없을 때 Whisper로 레퍼런스 자막 생성 여부
   force_ass: false # true면 원문이 SRT여도 번역 자막을 ASS로 만듦 (기본값 false)
+  copy_to_target: false # true면 처리가 끝난 뒤 한국어 자막을 동영상 옆(target 폴더)에도 복사 (기본값 false)
   alass_split_penalty: 3 # 싱크 보정 시 alass 분할 패널티 (기본값 3, 클수록 덜 쪼갬, 0 초과 1000 이하)
 
 # Jimaku 자막 선택 우선순위. 파일명에 앞쪽 단어가 들어간 자막을 먼저 고릅니다.
@@ -167,6 +169,7 @@ def load_settings(base_dir):
     settings.sync_jimaku_to_embed = _bool(get("sync_jimaku_to_embed"), True)
     settings.use_whisper = _bool(get("use_whisper"), True)
     settings.force_ass = _bool(get("force_ass"), False)
+    settings.copy_to_target = _bool(get("copy_to_target"), False)
     settings.alass_split_penalty = _split_penalty(get("alass_split_penalty"), DEFAULT_SPLIT_PENALTY, "settings.yml")
     priority = _priority(get("jimaku_priority"))
     settings.jimaku_priority = priority if priority is not None else list(DEFAULT_PRIORITY)
@@ -182,6 +185,7 @@ class Anime:
     sync_jimaku_to_embed: bool
     use_whisper: bool
     force_ass: bool
+    copy_to_target: bool
     alass_split_penalty: float
     target_path: Path
     output_path: Path
@@ -317,6 +321,7 @@ def load_anime_list(settings):
             sync_jimaku_to_embed=_bool(item.get("sync_jimaku_to_embed"), settings.sync_jimaku_to_embed),
             use_whisper=_bool(item.get("use_whisper"), settings.use_whisper),
             force_ass=_bool(item.get("force_ass"), settings.force_ass),
+            copy_to_target=_bool(item.get("copy_to_target"), settings.copy_to_target),
             alass_split_penalty=split_penalty,
             target_path=settings.resolve(pick("target_path", settings.target_path)),
             output_path=settings.resolve(pick("output_path", settings.output_path)),
