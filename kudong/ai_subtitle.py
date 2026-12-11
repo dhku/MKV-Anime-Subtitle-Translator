@@ -76,6 +76,9 @@ _PAREN = re.compile(r"\([^()]*\)")
 # (万里花(まりか)) 처럼 읽는 법이 들어간 라벨도 화자 라벨로 읽도록 한 단계 중첩 괄호를 허용합니다.
 _PAREN_LABEL = re.compile(r"\(((?:[^()]|\([^()]*\)){1,20})\)\s*")
 _DOUBLE_PAREN = re.compile(r"\(\(([^()]*)\)\)")
+# 여러 줄에 걸친 ((회상 대사))는 첫 줄 앞에 "((", 마지막 줄 끝에 "))"만 남습니다.
+_OPEN_DOUBLE_PAREN = re.compile(r"^([\s" + _MARKS + r"]*)\(\(\s*")
+_CLOSE_DOUBLE_PAREN = re.compile(r"\s*\)\)([\s" + _MARKS + r"]*)$")
 _COLON_LABEL = re.compile(r"([^\s()「」『』:、。!?…・" + _MARKS + r"]{1,12}):\s*")
 _SFX_LABEL = re.compile(r"音|拍手|笑|泣き|息|悲鳴|歓声|ため息|咳|どよめき|ざわめき|BGM|曲|音楽|鳴き|響き|咆哮|唸り|吠え|叫び|ハミング|鼻歌")
 _SCREEN_STYLE = re.compile(r"sign|title|screen|caption|card|place|location|telop|テロップ|看板|タイトル", re.I)
@@ -500,6 +503,11 @@ class _Builder:
         text = unicodedata.normalize("NFKC", text)
         # ((대사)) 형태의 이중 괄호만 벗깁니다. "))"를 무조건 지우면 (万里花(まりか)) 의 닫는 괄호가 사라집니다.
         text = _DOUBLE_PAREN.sub(r"\1", text)
+        # 짝이 다른 줄에 있는 줄 앞 "((", 줄 끝 "))"도 벗깁니다. 괄호 수가 맞는 (万里花(まりか)) 는 건드리지 않습니다.
+        if text.count("(") > text.count(")"):
+            text = _OPEN_DOUBLE_PAREN.sub(r"\1", text)
+        elif text.count(")") > text.count("("):
+            text = _CLOSE_DOUBLE_PAREN.sub(r"\1", text)
         dash = False
         lead = _LEAD_DASH.match(text)
         if lead:

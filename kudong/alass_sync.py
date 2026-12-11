@@ -68,10 +68,20 @@ _ASS_DEFAULT_FIELDS = ["layer", "start", "end", "style", "name",
                        "marginl", "marginr", "marginv", "effect", "text"]
 
 
+# 화자 칸의 "Sign Overlap"은 표지와 시간이 겹치는 대사라는 뜻이므로 대사로 본다. (SubsPlease)
+# 예외 단어는 overlap 하나로 한정한다. speech·dialogue까지 넣으면 "text (speech bubble)" 같은
+# 말풍선 표지가 대사로 살아난다.
+_OVERLAP_NAME = re.compile(r"overlap", re.I)
+
+
 def is_sign_line(style: str, name: str, text: str) -> bool:
     """ASS Dialogue 한 줄이 표지·크레딧(화면 글자)인지 판별한다."""
-    return bool(_SIGN_STYLE.search(style or "") or _SIGN_NAME.search(name or "")
-                or _ASS_DRAWING.search(text or ""))
+    # 그림 태그와 표지 스타일(sign_* 등)은 화자 칸과 상관없이 항상 표지
+    if _ASS_DRAWING.search(text or "") or _SIGN_STYLE.search(style or ""):
+        return True
+    if _OVERLAP_NAME.search(name or ""):
+        return False
+    return bool(_SIGN_NAME.search(name or ""))
 
 
 def _srt_t(x: float) -> str:
