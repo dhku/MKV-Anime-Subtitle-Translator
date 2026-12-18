@@ -9,6 +9,8 @@
 동작 방식
 1. alass-cli(또는 alass)를 subprocess로 실행해 output에 바로 저장한다.
    (alass는 시간만 바꾸고 헤더, 스타일, 태그, BOM, 줄바꿈은 원본 그대로 둔다.)
+   skip_interjections=True면 짧은 감탄사·숨소리 줄을 뺀 대사만 alass에 넣고,
+   결과 오프셋을 전체 줄에 적용해 시간만 바꿔 저장한다.
 2. 원본과 결과의 시간을 비교해 구간(segment)별 오프셋과
    0초 아래로 밀려 시작이 0초로 고정된 줄 수를 알려준다.
 
@@ -17,6 +19,7 @@ alass는 형식 변환을 하지 않는다. 기준 자막(reference)은 형식�
 """
 from __future__ import annotations
 
+import bisect
 import os
 import re
 import shutil
@@ -170,6 +173,92 @@ def speech_reference(src: str | os.PathLike, out: str | os.PathLike, *,
     return out, len(blocks), removed, tail
 
 
+# ---------------------------------------------------------------- 감탄사 판별
+# 맞출 자막(일본어)의 짧은 감탄사·숨소리(はっ…, ハーッ…, ぐっ… ぐっ…)는 레퍼런스(영어)에 대응하는
+# 줄이 거의 없다. 이런 줄이 촘촘하면 alass가 틀린 오프셋에서도 우연히 겹치는 점수를 얻어
+# 구간을 제대로 나누지 못한다. (예: 방송판 아방만 오프셋이 5초 다른데 전체를 한 구간으로 맞춤)
+_SMALL_KANA = re.compile(r"[っッぁぃぅぇぉゃゅょゎァィゥェォャュョヮーｰ]")
+_KANA_WORD = re.compile(r"[ぁ-ゖァ-ヺー]+")
+_WORD = re.compile(r"[^\W_]+")
+# 같은 글자 반복을 감탄사로 보는 글자 (ハハッ, ふふ, うう). ここ·ええ 같은 낱말은 대사로 둔다.
+_REPEAT_KANA = set("はハふフへヘほホひヒあアうウ")
+
+
+def is_interjection(text: str) -> bool:
+    """대사가 짧은 감탄사·숨소리이거나 글자 없이 기호뿐(📱, ♬～)이면 True.
+
+    낱말마다 작은 가나·장음을 빼고 한 글자(はっ, ハーッ, ニャー)이거나
+    웃음·숨소리 글자의 반복(ハハッ)이면 감탄사로 본다. 한자·숫자·로마자가 있으면 대사.
+    """
+    words = _WORD.findall(_ASS_TAGS.sub("", text).replace("\\N", " ").replace("\\n", " "))
+    if not words:
+        return True
+    for w in words:
+        if not _KANA_WORD.fullmatch(w):
+            return False
+        core = _SMALL_KANA.sub("", w)
+        if len(core) <= 1 or (len(set(core)) == 1 and core[0] in _REPEAT_KANA):
+            continue
+        return False
+    return True
+
+
+def _texts(path: Path) -> list[str] | None:
+    """_times와 같은 순서·개수의 대사 목록. 개수를 맞출 수 없으면 None."""
+    text = path.read_bytes().decode("utf-8-sig", errors="replace")
+    if path.suffix.lower() in (".ass", ".ssa"):
+        return [(ln.split(",", 9) + [""] * 10)[9] for ln in text.splitlines() if ln.startswith("Dialogue:")]
+    rows = [plain for _, _, plain, _ in _srt_dialogues(text)]
+    return rows if len(rows) == len(_times(path)) else None
+
+
+def _write_times(src: Path, out: Path, times: list[tuple[float, float]]) -> None:
+    """src의 시간만 times로 바꿔 out에 쓴다. 바이트 단위로 고쳐 인코딩·BOM·줄바꿈·태그는 그대로 둔다."""
+    data = src.read_bytes()
+    it = iter(times)
+    if src.suffix.lower() in (".ass", ".ssa"):
+        lines = data.splitlines(keepends=True)
+        for i, ln in enumerate(lines):
+            if ln.startswith(b"Dialogue:"):
+                p = ln.split(b",", 3)
+                a, b = next(it)
+                p[1], p[2] = _fmt(a).encode(), _fmt(b).encode()
+                lines[i] = b",".join(p)
+        out.write_bytes(b"".join(lines))
+        return
+    pattern = re.compile(_SRT_TIME.pattern.encode())
+
+    def repl(_m):
+        a, b = next(it)
+        return f"{_srt_t(a)} --> {_srt_t(b)}".encode()
+    out.write_bytes(pattern.sub(repl, data))
+
+
+def _spread(orig, anchors, anchor_new):
+    """앵커 줄의 결과 오프셋을 전체 줄에 적용한 새 시간 목록과 0초 고정 줄 수.
+
+    앵커 줄은 alass 결과를 그대로 쓰고, 나머지 줄은 시작 시간이 가장 가까운 앵커의 오프셋만큼 옮긴다.
+    0초 아래로 밀리면 alass처럼 길이를 유지한 채 0초에서 시작하게 한다.
+    """
+    deltas = {i: ns - orig[i][0] for i, (ns, _) in zip(anchors, anchor_new)}
+    keys = sorted((orig[i][0], i) for i in anchors)
+    starts = [k[0] for k in keys]
+    new, clamped = [], 0
+    for i, (a, b) in enumerate(orig):
+        if i in deltas:
+            d = deltas[i]
+        else:
+            j = bisect.bisect_left(starts, a)
+            near = [k for k in (j - 1, j) if 0 <= k < len(keys)]
+            d = deltas[keys[min(near, key=lambda k: abs(starts[k] - a))][1]]
+        na, nb = a + d, b + d
+        if na < 0:
+            na, nb = 0.0, max(0.0, b - a)
+            clamped += 1 if a > 0 else 0
+        new.append((na, nb))
+    return new, clamped
+
+
 def last_end(path: str | os.PathLike) -> float | None:
     """자막 파일에서 가장 늦게 끝나는 줄의 끝 시간(초). 줄이 없으면 None."""
     times = _times(path)
@@ -203,6 +292,7 @@ class SyncResult:
     clamped: int = 0            # 0초 아래로 밀려 시작이 0초로 고정된 줄 수 (표시 시간은 유지되지만 위치가 틀림)
     log: str = ""
     suspicious: list[Segment] = field(default_factory=list)   # 구간 점프 검사에 걸린 구간 (경고만, 고치지 않음)
+    skipped: int = 0            # 감탄사라 alass에 넣지 않고 가까운 대사의 오프셋을 따른 줄 수
 
 
 # ---------------------------------------------------------------- alass 실행
@@ -268,7 +358,8 @@ def sync(reference: str | os.PathLike,
          timeout: float = 300,
          check: bool = True,
          max_lines: int = 10,
-         max_jump: float = 30.0) -> SyncResult:
+         max_jump: float = 30.0,
+         skip_interjections: bool = False) -> SyncResult:
     """target 자막을 reference(자막 또는 영상)에 맞춰 output에 저장한다.
 
     split          False면 전체에 오프셋 하나만 적용 (alass -l)
@@ -279,6 +370,9 @@ def sync(reference: str | os.PathLike,
                    (예: ASS 센티초 vs SRT 밀리초) 결과가 0.1초 정도 달라질 수 있다.
     check          True면 구간 점프 검사(check_segments) 결과를 result.suspicious에 담는다.
                    결과 파일은 고치지 않는다.
+    skip_interjections  True면 짧은 감탄사·숨소리·기호뿐인 줄(is_interjection)을 빼고 alass를 돌린 뒤,
+                   뺀 줄은 시작 시간이 가장 가까운 대사의 오프셋만큼 옮긴다.
+                   남는 대사가 10줄 미만이거나 전체의 절반 미만이면 모든 줄로 돌린다.
     """
     exe = find_alass(alass_path)
     target, output = Path(target), Path(output)
@@ -299,24 +393,55 @@ def sync(reference: str | os.PathLike,
         cmd += ["-O", "0"]
     if split_penalty is not None:
         cmd += ["-p", str(split_penalty)]
-    cmd += [str(reference), str(target), str(output)]
 
-    proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
-    log = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
-    if proc.returncode != 0 or not output.exists():
-        err = next((ln for ln in log.splitlines() if ln.startswith("error")), log[-2000:])
-        raise RuntimeError(f"alass 실행 실패 (code {proc.returncode}): {err}")
+    def run(tgt: Path, out: Path) -> str:
+        proc = subprocess.run(cmd + [str(reference), str(tgt), str(out)], capture_output=True, timeout=timeout)
+        log = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
+        if proc.returncode != 0 or not out.exists():
+            err = next((ln for ln in log.splitlines() if ln.startswith("error")), log[-2000:])
+            raise RuntimeError(f"alass 실행 실패 (code {proc.returncode}): {err}")
+        return log
 
-    new = _times(output)
-    if len(new) != len(orig):
-        raise RuntimeError(f"줄 수가 다릅니다: 원본 {len(orig)}, 결과 {len(new)}")
+    anchors = None
+    if skip_interjections:
+        texts = _texts(target)
+        if texts is not None:
+            keep = [i for i, t in enumerate(texts) if not is_interjection(t)]
+            if len(keep) < len(orig) and len(keep) >= max(10, len(orig) / 2):
+                anchors = keep
 
-    clamped = sum(1 for (os_, _), (ns, _) in zip(orig, new) if ns == 0.0 and os_ > 0)
+    if anchors is None:
+        log = run(target, output)
+        new = _times(output)
+        if len(new) != len(orig):
+            raise RuntimeError(f"줄 수가 다릅니다: 원본 {len(orig)}, 결과 {len(new)}")
+        clamped = sum(1 for (os_, _), (ns, _) in zip(orig, new) if ns == 0.0 and os_ > 0)
+        skipped = 0
+    else:
+        # 앵커(감탄사가 아닌 대사)만 SRT로 만들어 alass에 넣고, 결과 오프셋을 전체 줄에 적용한다.
+        a_in = output.with_name(output.stem + ".anchors.srt")
+        a_out = output.with_name(output.stem + ".anchors.synced.srt")
+        try:
+            a_in.write_text("\n\n".join(
+                f"{n}\n{_srt_t(orig[i][0])} --> {_srt_t(orig[i][1])}\n{_ASS_TAGS.sub('', texts[i]).strip() or '-'}"
+                for n, i in enumerate(anchors, 1)) + "\n", encoding="utf-8")
+            log = run(a_in, a_out)
+            anchor_new = _times(a_out)
+        finally:
+            a_in.unlink(missing_ok=True)
+            a_out.unlink(missing_ok=True)
+        if len(anchor_new) != len(anchors):
+            raise RuntimeError(f"줄 수가 다릅니다: 원본 {len(anchors)}, 결과 {len(anchor_new)}")
+        new, clamped = _spread(orig, anchors, anchor_new)
+        _write_times(target, output, new)
+        new = _times(output)
+        skipped = len(orig) - len(anchors)
+
     segments = _segments(orig, new)
     suspicious = ([segments[i] for i in check_segments(segments, max_lines=max_lines, max_jump=max_jump)]
                   if check else [])
     return SyncResult(output=output, segments=segments, clamped=clamped, log=log,
-                      suspicious=suspicious)
+                      suspicious=suspicious, skipped=skipped)
 
 
 # ---------------------------------------------------------------- CLI
@@ -333,11 +458,13 @@ if __name__ == "__main__":
     ap.add_argument("--fast", action="store_true",
                     help="alass 속도 최적화 사용 (-O 1, 근사 계산)")
     ap.add_argument("--alass", help="alass 실행 파일 경로")
+    ap.add_argument("--skip-interjections", action="store_true",
+                    help="짧은 감탄사·기호뿐인 줄은 alass에 넣지 않고 가까운 대사의 오프셋을 적용")
     a = ap.parse_args()
 
     r = sync(a.reference, a.target, a.output, split=not a.no_split,
              split_penalty=a.split_penalty, fix_framerate=a.fix_framerate,
-             exact=not a.fast, alass_path=a.alass)
+             exact=not a.fast, alass_path=a.alass, skip_interjections=a.skip_interjections)
     for s in r.segments:
         print(s)
     for s in r.suspicious:

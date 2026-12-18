@@ -160,8 +160,10 @@ def _sync(job, src):
         suspicious = " / 의심 구간 %d개 (보정 안 함): %s" % (len(result.suspicious), ", ".join(
             "%s~%s %+.2fs(%d줄)" % (alass_sync._fmt(s.start), alass_sync._fmt(s.end), s.offset, s.lines)
             for s in result.suspicious))
-    job.note("싱크 보정", "alass 적용 (split-penalty %g) — 레퍼런스: %s / 구간 %d개: %s%s%s" % (
-        penalty, desc, len(result.segments), offsets,
+    job.note("싱크 보정", "alass 적용 (split-penalty %g) — 레퍼런스: %s%s / 구간 %d개: %s%s%s" % (
+        penalty, desc,
+        " / 감탄사·기호 %d줄은 가까운 대사 오프셋 적용" % result.skipped if result.skipped else "",
+        len(result.segments), offsets,
         " / 0초 고정 %d줄" % result.clamped if result.clamped else "", suspicious))
     return out
 
